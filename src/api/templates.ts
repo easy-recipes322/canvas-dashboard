@@ -1,9 +1,25 @@
 import { api } from './client';
-import type { Template, ApiResponse } from '@/types';
+import type { Template, TemplateSummary, ApiResponse } from '@/types';
+import { resolveAssetUrl } from '@/utils/assetUrl';
+
+function normalizeSummary(summary: TemplateSummary): TemplateSummary {
+  const rawThumb = summary.thumbnailUrl ?? summary.thumbnail ?? null;
+  const resolvedThumb = rawThumb ? resolveAssetUrl(rawThumb) : null;
+  return {
+    ...summary,
+    thumbnail: resolvedThumb,
+    thumbnailUrl: resolvedThumb,
+  };
+}
 
 export const templateApi = {
-  list: () =>
-    api.get<ApiResponse<Template[]>>('/api/templates'),
+  list: async (): Promise<ApiResponse<TemplateSummary[]>> => {
+    const res = await api.get<ApiResponse<TemplateSummary[]>>('/api/templates');
+    return {
+      ...res,
+      data: res.data ? res.data.map(normalizeSummary) : [],
+    };
+  },
 
   get: (id: string) =>
     api.get<ApiResponse<Template>>(`/api/templates/${id}`),

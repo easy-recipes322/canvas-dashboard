@@ -30,21 +30,24 @@ export function createApiApp() {
   // Served at both /uploads and /api/uploads (and /renders + /api/renders)
   // so existing DB paths (/uploads/...) work directly and behind Nginx setups
   // that proxy either /uploads or only /api to Express.
-  const staticUploads = express.static(UPLOADS_DIR, {
+  // Filenames are UUIDs or content hashes, so aggressive immutable caching is safe.
+  const staticAssetOptions = {
     fallthrough: true,
-    setHeaders: (res) => {
+    etag: true,
+    lastModified: true,
+    maxAge: '30d',
+    immutable: true,
+    setHeaders: (res: express.Response) => {
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.setHeader('Cache-Control', 'public, max-age=2592000, immutable');
     },
-  });
+  };
+
+  const staticUploads = express.static(UPLOADS_DIR, staticAssetOptions);
   app.use('/uploads', staticUploads);
   app.use('/api/uploads', staticUploads);
 
-  const staticRenders = express.static(RENDERS_DIR, {
-    fallthrough: true,
-    setHeaders: (res) => {
-      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    },
-  });
+  const staticRenders = express.static(RENDERS_DIR, staticAssetOptions);
   app.use('/renders', staticRenders);
   app.use('/api/renders', staticRenders);
 

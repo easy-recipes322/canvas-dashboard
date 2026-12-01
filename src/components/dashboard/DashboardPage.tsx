@@ -6,7 +6,7 @@ import { LibraryModal } from '../editor/LibraryModal';
 import { useTemplateStore } from '@/store/useTemplateStore';
 import { useEditorStore } from '@/store/useEditorStore';
 import { resolveAssetUrl } from '@/utils/assetUrl';
-import type { Template } from '@/types';
+import type { TemplateSummary } from '@/types';
 
 export function DashboardPage() {
   const navigate = useNavigate();
@@ -139,24 +139,24 @@ export function DashboardPage() {
 }
 
 /* ── Template Card sub-component ── */
-function TemplateCard({ template, onClick, onDelete }: { template: Template; onClick: () => void; onDelete: () => void }) {
-  const rawThumbnailSrc = template.thumbnailUrl
-    || template.elements.find(e => e.type === 'image' && e.src)?.src
-    || null;
+function TemplateCard({ template, onClick, onDelete }: { template: TemplateSummary; onClick: () => void; onDelete: () => void }) {
+  const rawThumbnailSrc = template.thumbnailUrl ?? template.thumbnail ?? null;
   const thumbnailSrc = rawThumbnailSrc ? resolveAssetUrl(rawThumbnailSrc) : null;
+  const width = template.width ?? template.settings?.canvasWidth ?? 1920;
+  const height = template.height ?? template.settings?.canvasHeight ?? 1080;
 
   return (
     <div className="template-card" onClick={onClick}>
       <div className="template-card-thumbnail">
         {thumbnailSrc ? (
-          <img src={thumbnailSrc} alt={template.name} />
+          <img src={thumbnailSrc} alt={template.name} loading="lazy" decoding="async" />
         ) : (
           <div style={{
             width: '100%', height: '100%',
-            background: template.settings.backgroundColor || 'var(--color-bg-canvas)',
+            background: template.settings?.backgroundColor || 'var(--color-bg-canvas)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
           }}>
-            <span className="text-tertiary text-sm">{template.settings.canvasWidth}×{template.settings.canvasHeight}</span>
+            <span className="text-tertiary text-sm">{width}×{height}</span>
           </div>
         )}
         <div className="template-card-overlay">
@@ -171,7 +171,7 @@ function TemplateCard({ template, onClick, onDelete }: { template: Template; onC
       <div className="template-card-body">
         <div>
           <div className="template-card-name">{template.name}</div>
-          <div className="template-card-meta">{template.settings.canvasPreset}</div>
+          <div className="template-card-meta">{template.settings?.canvasPreset || 'custom'}</div>
         </div>
       </div>
     </div>

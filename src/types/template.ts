@@ -15,15 +15,23 @@ export interface TemplateSettings {
 /* Import element type */
 import type { CanvasElement } from './element';
 
-/* ── Template ── */
-export interface Template {
+/* ── Lightweight Template Summary (Dashboard list) ── */
+export interface TemplateSummary {
   id: string;
+  apiName?: string;
   name: string;
-  thumbnailUrl?: string;
+  width?: number;
+  height?: number;
+  thumbnail?: string | null;
+  thumbnailUrl?: string | null;
   settings: TemplateSettings;
-  elements: CanvasElement[];
   createdAt?: string;
   updatedAt?: string;
+}
+
+/* ── Full Template (Editor) ── */
+export interface Template extends TemplateSummary {
+  elements: CanvasElement[];
 }
 
 export type { CanvasElement };

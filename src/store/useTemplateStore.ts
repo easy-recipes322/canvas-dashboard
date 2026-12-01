@@ -1,19 +1,35 @@
 import { create } from 'zustand';
-import type { Template } from '@/types';
+import type { Template, TemplateSummary } from '@/types';
 import { templateApi } from '@/api/templates';
 
+function toSummary(template: Template | TemplateSummary): TemplateSummary {
+  const thumb = template.thumbnailUrl ?? template.thumbnail ?? null;
+  return {
+    id: template.id,
+    apiName: template.apiName ?? template.settings?.apiName,
+    name: template.name,
+    width: template.width ?? template.settings?.canvasWidth ?? 1920,
+    height: template.height ?? template.settings?.canvasHeight ?? 1080,
+    thumbnail: thumb,
+    thumbnailUrl: thumb,
+    settings: template.settings,
+    createdAt: template.createdAt,
+    updatedAt: template.updatedAt,
+  };
+}
+
 interface TemplateStore {
-  templates: Template[];
+  templates: TemplateSummary[];
   loading: boolean;
   error: string | null;
 
   fetchTemplates: () => Promise<void>;
   createTemplate: (name: string) => Promise<Template>;
   deleteTemplate: (id: string) => Promise<void>;
-  updateTemplateInList: (template: Template) => void;
+  updateTemplateInList: (template: Template | TemplateSummary) => void;
 }
 
-export const useTemplateStore = create<TemplateStore>((set, get) => ({
+export const useTemplateStore = create<TemplateStore>((set) => ({
   templates: [],
   loading: false,
   error: null,
@@ -43,7 +59,7 @@ export const useTemplateStore = create<TemplateStore>((set, get) => ({
       },
     });
     const template = res.data!;
-    set(state => ({ templates: [template, ...state.templates] }));
+    set(state => ({ templates: [toSummary(template), ...state.templates] }));
     return template;
   },
 
@@ -52,9 +68,10 @@ export const useTemplateStore = create<TemplateStore>((set, get) => ({
     set(state => ({ templates: state.templates.filter(t => t.id !== id) }));
   },
 
-  updateTemplateInList: (template: Template) => {
+  updateTemplateInList: (template: Template | TemplateSummary) => {
+    const summary = toSummary(template);
     set(state => ({
-      templates: state.templates.map(t => t.id === template.id ? template : t),
+      templates: state.templates.map(t => t.id === summary.id ? summary : t),
     }));
   },
 }));

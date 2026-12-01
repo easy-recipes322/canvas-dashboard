@@ -2,11 +2,29 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import { createApiApp } from './app.js';
-import { ROOT_DIR, UPLOADS_DIR, resolveServerPort } from './utils/paths.js';
+import db from './db/connection.js';
+import { DB_PATH, ROOT_DIR, UPLOADS_DIR, resolveServerPort } from './utils/paths.js';
+import { migrateEmbeddedBase64Media } from './utils/migrateBase64Templates.js';
 
 export { createApiApp };
 
 export async function startServer(port: number = resolveServerPort()) {
+  // Safe one-time optimization: extract any embedded base64 images/thumbnails
+  // from existing SQLite template rows into server/uploads and VACUUM once verified.
+  const migration = migrateEmbeddedBase64Media(db, UPLOADS_DIR, DB_PATH);
+  if (migration.updatedTemplates > 0 || migration.errors.length > 0) {
+    const beforeMb = migration.bytesBefore ? (migration.bytesBefore / (1024 * 1024)).toFixed(2) : '?';
+    const afterMb = migration.bytesAfter ? (migration.bytesAfter / (1024 * 1024)).toFixed(2) : '?';
+    console.log(
+      `  ✓ Media optimization: updated ${migration.updatedTemplates} template(s), ` +
+      `extracted ${migration.extractedFiles} file(s), vacuumed=${migration.vacuumed} ` +
+      `(DB: ${beforeMb} MB → ${afterMb} MB)`
+    );
+    if (migration.errors.length > 0) {
+      console.warn('  ⚠ Media optimization warnings:', migration.errors);
+    }
+  }
+
   const app = createApiApp();
 
   if (process.env.NODE_ENV === 'production') {

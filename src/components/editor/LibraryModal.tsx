@@ -242,7 +242,7 @@ export function LibraryModal() {
                   >
                     {asset.type === 'image' ? (
                       <div className="library-card-preview">
-                        <img src={resolvedUrl} alt={asset.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                        <img src={resolvedUrl} alt={asset.name} loading="lazy" decoding="async" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
                       </div>
                     ) : (
                       <div className="library-card-preview" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

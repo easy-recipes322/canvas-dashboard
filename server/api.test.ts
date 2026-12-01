@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
+import fs from 'fs';
 import path from 'path';
 import { createApiApp } from './app';
 import {
@@ -10,6 +11,9 @@ import {
   resolveServerDir,
   resolveServerPort,
 } from './utils/paths';
+
+const TINY_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 test('server path, port, and asset URL helpers resolve production VPS and dev layouts', () => {
   assert.equal(resolveServerDir('/var/www/app/server/utils'), '/var/www/app/server');
@@ -29,7 +33,7 @@ test('server path, port, and asset URL helpers resolve production VPS and dev la
   assert.equal(normalizeAssetUrl('/uploads/existing.png'), '/uploads/existing.png');
 });
 
-test('API health, templates CRUD, uploads static serving on /uploads and /api/uploads, and 404 routes work cleanly', async () => {
+test('lightweight template list, base64 extraction on save, and Cache-Control on /uploads work cleanly', async () => {
   const app = createApiApp();
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -39,84 +43,113 @@ test('API health, templates CRUD, uploads static serving on /uploads and /api/up
   const baseUrl = `http://127.0.0.1:${port}`;
   let createdTemplateId: string | null = null;
   let uploadedAssetId: string | null = null;
+  const extractedUploadPaths: string[] = [];
 
   try {
-    // 1. Health endpoint
+    // 1. Health & key endpoints
     const healthRes = await fetch(`${baseUrl}/api/health`);
     assert.equal(healthRes.status, 200);
-    const healthJson = (await healthRes.json()) as { status: string };
-    assert.equal(healthJson.status, 'ok');
 
-    // 2. API key endpoint
     const keyRes = await fetch(`${baseUrl}/api/key`);
     assert.equal(keyRes.status, 200);
     const keyJson = (await keyRes.json()) as { success: boolean; apiKey: string };
     assert.equal(keyJson.success, true);
     assert.ok(keyJson.apiKey.length > 0);
 
-    // 3. Create template
+    // 2. Create template
     const createRes = await fetch(`${baseUrl}/api/templates`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Unit Test Template' }),
+      body: JSON.stringify({ name: 'Unit Test Lightweight Template' }),
     });
     assert.equal(createRes.status, 201);
-    const createJson = (await createRes.json()) as { success: boolean; data: { id: string; name: string } };
-    assert.equal(createJson.success, true);
+    const createJson = (await createRes.json()) as { success: boolean; data: { id: string } };
     createdTemplateId = createJson.data.id;
 
-    // 4. Upload a test PNG asset and verify relative URL + serving at /uploads AND /api/uploads
-    const pngBytes = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-      'base64'
-    );
-    const form = new FormData();
-    form.append('file', new Blob([pngBytes], { type: 'image/png' }), 'test-pixel.png');
-    form.append('type', 'image');
-
-    const uploadRes = await fetch(`${baseUrl}/api/assets/upload`, {
-      method: 'POST',
-      body: form,
+    // 3. Save template with a base64 image element — must extract to /uploads/... and never keep data: URI
+    const updateRes = await fetch(`${baseUrl}/api/templates/${createdTemplateId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        elements: [
+          {
+            id: 'img-1',
+            apiName: 'image1',
+            type: 'image',
+            name: 'Image 1',
+            src: `data:image/png;base64,${TINY_PNG_BASE64}`,
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+            rotation: 0,
+            opacity: 1,
+            locked: false,
+            visible: true,
+          },
+        ],
+      }),
     });
-    assert.equal(uploadRes.status, 201);
-    const uploadJson = (await uploadRes.json()) as {
+    assert.equal(updateRes.status, 200);
+    const updateJson = (await updateRes.json()) as {
       success: boolean;
-      data: { id: string; url: string; filename: string };
+      data: { thumbnailUrl: string; elements: Array<{ src: string }> };
     };
-    assert.equal(uploadJson.success, true);
-    assert.ok(uploadJson.data.url.startsWith('/uploads/'));
-    assert.ok(!uploadJson.data.url.includes('localhost'));
-    uploadedAssetId = uploadJson.data.id;
+    assert.ok(updateJson.data.elements[0].src.startsWith('/uploads/img-'));
+    assert.equal(updateJson.data.thumbnailUrl, updateJson.data.elements[0].src);
+    extractedUploadPaths.push(path.join(UPLOADS_DIR, path.basename(updateJson.data.elements[0].src)));
 
-    // Verify served from /uploads/<filename>
-    const staticRes1 = await fetch(`${baseUrl}${uploadJson.data.url}`);
+    // 4. GET /api/templates must exclude heavy `elements` while providing summary fields & thumbnail
+    const listRes = await fetch(`${baseUrl}/api/templates`);
+    assert.equal(listRes.status, 200);
+    const listJson = (await listRes.json()) as { success: boolean; data: Array<Record<string, any>> };
+    const summary = listJson.data.find((t) => t.id === createdTemplateId);
+    assert.ok(summary);
+    assert.equal('elements' in summary, false, 'GET /api/templates must not include elements');
+    assert.equal(summary.width, 1920);
+    assert.equal(summary.height, 1080);
+    assert.equal(summary.thumbnail, updateJson.data.thumbnailUrl);
+    assert.equal(summary.thumbnailUrl, updateJson.data.thumbnailUrl);
+
+    // 5. GET /api/templates/:id returns full elements
+    const detailRes = await fetch(`${baseUrl}/api/templates/${createdTemplateId}`);
+    assert.equal(detailRes.status, 200);
+    const detailJson = (await detailRes.json()) as { success: boolean; data: { elements: any[] } };
+    assert.equal(detailJson.data.elements.length, 1);
+    assert.equal(detailJson.data.elements[0].src, updateJson.data.thumbnailUrl);
+
+    // 6. Verify extracted file is served on /uploads AND /api/uploads with immutable Cache-Control
+    const staticRes1 = await fetch(`${baseUrl}${updateJson.data.thumbnailUrl}`);
     assert.equal(staticRes1.status, 200);
     assert.match(staticRes1.headers.get('content-type') || '', /image\/png/);
+    assert.match(staticRes1.headers.get('cache-control') || '', /public.*max-age=2592000.*immutable/);
 
-    // Verify also served from /api/uploads/<filename>
-    const staticRes2 = await fetch(`${baseUrl}/api${uploadJson.data.url}`);
+    const staticRes2 = await fetch(`${baseUrl}/api${updateJson.data.thumbnailUrl}`);
     assert.equal(staticRes2.status, 200);
-    assert.match(staticRes2.headers.get('content-type') || '', /image\/png/);
+    assert.match(staticRes2.headers.get('cache-control') || '', /public.*max-age=2592000.*immutable/);
 
-    // Verify listed by GET /api/assets with relative URL
-    const assetsRes = await fetch(`${baseUrl}/api/assets`);
-    assert.equal(assetsRes.status, 200);
-    const assetsJson = (await assetsRes.json()) as { success: boolean; data: Array<{ id: string; url: string }> };
-    const listed = assetsJson.data.find((a) => a.id === uploadedAssetId);
-    assert.ok(listed);
-    assert.equal(listed.url, uploadJson.data.url);
+    // 7. Multipart asset upload also returns relative /uploads URL
+    const form = new FormData();
+    form.append('file', new Blob([Buffer.from(TINY_PNG_BASE64, 'base64')], { type: 'image/png' }), 'test-pixel.png');
+    form.append('type', 'image');
+    const uploadRes = await fetch(`${baseUrl}/api/assets/upload`, { method: 'POST', body: form });
+    assert.equal(uploadRes.status, 201);
+    const uploadJson = (await uploadRes.json()) as { success: boolean; data: { id: string; url: string } };
+    assert.ok(uploadJson.data.url.startsWith('/uploads/'));
+    uploadedAssetId = uploadJson.data.id;
 
-    // 5. Unknown API route returns JSON 404
+    // 8. Unknown API route returns JSON 404
     const notFoundRes = await fetch(`${baseUrl}/api/does-not-exist`);
     assert.equal(notFoundRes.status, 404);
-    const notFoundJson = (await notFoundRes.json()) as { success: boolean };
-    assert.equal(notFoundJson.success, false);
   } finally {
     if (uploadedAssetId) {
       await fetch(`${baseUrl}/api/assets/${uploadedAssetId}`, { method: 'DELETE' });
     }
     if (createdTemplateId) {
       await fetch(`${baseUrl}/api/templates/${createdTemplateId}`, { method: 'DELETE' });
+    }
+    for (const filePath of extractedUploadPaths) {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     }
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));

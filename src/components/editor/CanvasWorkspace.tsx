@@ -112,9 +112,7 @@ export function CanvasWorkspace({ containerRef }: CanvasWorkspaceProps) {
   } = useEditorStore();
 
   const panStartRef = useRef<{ x: number; y: number } | null>(null);
-
-  if (!currentTemplate) return null;
-  const { settings, elements } = currentTemplate;
+  const [snapGuides, setSnapGuides] = useState<{type: 'vertical' | 'horizontal', pos: number, text: string, textX: number, textY: number}[]>([]);
 
   /* ── Fit canvas to workspace ── */
   const fitToWorkspace = useCallback(() => {
@@ -133,6 +131,9 @@ export function CanvasWorkspace({ containerRef }: CanvasWorkspaceProps) {
     window.addEventListener('resize', fitToWorkspace);
     return () => window.removeEventListener('resize', fitToWorkspace);
   }, [fitToWorkspace]);
+
+  if (!currentTemplate) return null;
+  const { settings, elements } = currentTemplate;
 
   /* ── Zoom ── */
   const handleWheel = (e: React.WheelEvent) => {
@@ -153,9 +154,6 @@ export function CanvasWorkspace({ containerRef }: CanvasWorkspaceProps) {
     setPan({ x: e.clientX - panStartRef.current.x, y: e.clientY - panStartRef.current.y });
   };
   const stopPan = () => { setIsPanning(false); panStartRef.current = null; };
-
-  /* ── Snap Guides ── */
-  const [snapGuides, setSnapGuides] = useState<{type: 'vertical' | 'horizontal', pos: number, text: string, textX: number, textY: number}[]>([]);
 
   const handleElementDrag = (id: string, d: any, width: number, height: number) => {
     updateElement(id, { x: d.x, y: d.y }); // Live update

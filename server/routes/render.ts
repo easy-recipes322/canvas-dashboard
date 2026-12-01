@@ -43,8 +43,9 @@ router.post('/', async (req: Request, res: Response) => {
     VALUES (?, ?, ?, 'processing')
   `).run(jobId, row.id, JSON.stringify(req.body));
 
-  // Determine Frontend URL (Port 3000 in dev, 80 in prod standard nginx)
-  const FRONTEND_URL = process.env.FRONTEND_URL || 'https://canvas.amkblogging.net';
+  // Determine Frontend URL (same unified server running on APP_PORT / 3000)
+  const localPort = Number(process.env.APP_PORT) || 3000;
+  const FRONTEND_URL = process.env.FRONTEND_URL || `http://127.0.0.1:${localPort}`;
 
   let browser;
   try {

@@ -163,9 +163,6 @@ export function HeadlessRenderer() {
     return merged;
   });
 
-  // Sort by zIndex
-  mergedElements.sort((a, b) => a.zIndex - b.zIndex);
-
   return (
     <div style={{
       width: '100vw',
@@ -188,7 +185,7 @@ export function HeadlessRenderer() {
           overflow: templateSettings.clipElements ? 'hidden' : 'visible',
         }}
       >
-        {mergedElements.filter(el => el.visible !== false).map(el => (
+        {mergedElements.filter(el => el.visible !== false).map((el, idx) => (
           <div
             key={el.id}
             style={{
@@ -197,11 +194,13 @@ export function HeadlessRenderer() {
               top: `${el.y}px`,
               width: `${el.width}px`,
               height: `${el.height}px`,
+              zIndex: idx + 1,
+              opacity: el.opacity,
               transform: el.rotation ? `rotate(${el.rotation}deg)` : 'none',
               transformOrigin: 'center center',
             }}
           >
-            {el.type === 'text' && <TextRenderer element={el} selected={false} isDragging={false} zoom={1} />}
+            {el.type === 'text' && <TextRenderer element={el} />}
             {el.type === 'image' && <HeadlessImageContent element={el} />}
             {el.type === 'rectangle' && <HeadlessRectangleContent element={el} />}
           </div>

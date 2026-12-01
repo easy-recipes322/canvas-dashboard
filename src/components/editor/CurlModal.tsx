@@ -50,8 +50,9 @@ export function CurlModal({ isOpen, onClose }: CurlModalProps) {
     ],
   };
 
+  const renderUrl = `${window.location.origin}/api/render`;
   const curlCommand = `curl -X POST \\
-  http://localhost:3001/api/render \\
+  ${renderUrl} \\
   -H 'Content-Type: application/json' \\
   -H 'X-API-Key: YOUR_API_KEY' \\
   -d '${JSON.stringify(requestBody, null, 2)}'`;

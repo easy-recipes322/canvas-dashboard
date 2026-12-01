@@ -4,11 +4,13 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
+    "dev": "tsx server/index.ts",
+    "start": "NODE_ENV=production tsx server/index.ts",
     "dev:client": "vite",
     "dev:server": "tsx watch server/index.ts",
     "build": "vite build",
     "build:server": "tsc -p server/tsconfig.json",
+    "lint": "tsc --noEmit && tsc -p server/tsconfig.json --noEmit",
     "preview": "vite preview",
     "db:seed": "tsx server/db/seed.ts"
   },

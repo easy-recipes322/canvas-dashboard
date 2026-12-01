@@ -36,7 +36,7 @@ export function DashboardPage() {
         <div className="toolbar">
           <div />
           <div className="toolbar-group">
-            <button className="btn btn-primary" onClick={() => setIsCreateOpen(true)}>
+            <button className="btn btn-success" onClick={() => setIsCreateOpen(true)}>
               <Plus size={16} />
               <span>New Template</span>
             </button>

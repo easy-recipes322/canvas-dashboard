@@ -1,0 +1,22 @@
+.env
+node_modules
+dist
+server/dist
+server/uploads
+server/renders
+*.db
+*.sqlite
+.DS_Store
+
+# Ignore heavy, generated, and private files
+node_modules/
+dist/
+renders/
+.env
+*.db
+*.db-journal
+*.sqlite
+*.log
+.DS_Store
+*.db-shm
+*.db-wal

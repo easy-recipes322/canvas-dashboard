@@ -7,16 +7,23 @@ import { createAuthRouter } from './routes/auth.js';
 import { createTemplatesRouter } from './routes/templates.js';
 import { createAssetsRouter } from './routes/assets.js';
 import { createFoldersRouter } from './routes/folders.js';
-import { createRenderRouter } from './routes/render.js';
+import { createRenderRouter, type RenderExecutor } from './routes/render.js';
 import { createRenderJobRouter } from './routes/render-job.js';
 import { createRequireAuth } from './middleware/auth.js';
+import { createPerUserRateLimiter, type RateLimiterOptions } from './middleware/rateLimit.js';
 import defaultDb from './db/connection.js';
 import { UPLOADS_DIR, RENDERS_DIR } from './utils/paths.js';
+import type { BrowserManager } from './utils/browserManager.js';
+import type { RenderQueue } from './utils/renderQueue.js';
 
 export interface CreateApiAppOptions {
   db?: Database.Database;
   uploadsDir?: string;
   rendersDir?: string;
+  browserManager?: BrowserManager;
+  renderQueue?: RenderQueue;
+  renderExecutor?: RenderExecutor;
+  renderRateLimit?: RateLimiterOptions;
 }
 
 export function createApiApp(options: CreateApiAppOptions = {}) {
@@ -75,7 +82,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.setHeader('Access-Control-Allow-Credentials', 'true');
         res.setHeader(
           'Access-Control-Allow-Headers',
-          'Content-Type, Authorization, X-API-Key, X-Requested-With, X-Render-Token'
+          'Content-Type, Authorization, X-API-Key, X-Requested-With, X-Render-Token, Prefer'
         );
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       }
@@ -89,8 +96,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   });
 
   /* ── Static files (uploaded assets & renders) ── */
-  // Served at both /uploads and /api/uploads (and /renders + /api/renders)
-  // Filenames are UUIDs or content hashes inside per-user subfolders.
   const staticAssetOptions = {
     fallthrough: true,
     etag: true,
@@ -114,6 +119,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   /* ── Auth & Protected Workspace Routes ── */
   const requireAuth = createRequireAuth(db);
+  const renderRateLimiter = createPerUserRateLimiter(options.renderRateLimit);
 
   app.use('/api/auth', createAuthRouter(db));
 
@@ -127,7 +133,18 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   app.use('/api/template', requireAuth, templatesRouter); // Switchboard-compatible alias
   app.use('/api/assets', requireAuth, createAssetsRouter(db, uploadsDir));
   app.use('/api/folders', requireAuth, createFoldersRouter(db));
-  app.use('/api/render', requireAuth, createRenderRouter(db, rendersDir));
+  app.use(
+    '/api/render',
+    requireAuth,
+    renderRateLimiter,
+    createRenderRouter({
+      db,
+      rendersDir,
+      browserManager: options.browserManager,
+      queue: options.renderQueue,
+      renderExecutor: options.renderExecutor,
+    })
+  );
   app.use('/api/render-job', createRenderJobRouter(db));
 
   /* ── Protected personal API key endpoint ── */

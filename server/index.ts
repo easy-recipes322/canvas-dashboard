@@ -3,8 +3,11 @@ import path from 'path';
 import fs from 'fs';
 import { createApiApp } from './app.js';
 import db from './db/connection.js';
-import { DB_PATH, ROOT_DIR, UPLOADS_DIR, resolveServerPort } from './utils/paths.js';
+import { DB_PATH, RENDERS_DIR, ROOT_DIR, UPLOADS_DIR, resolveServerPort } from './utils/paths.js';
 import { migrateEmbeddedBase64Media } from './utils/migrateBase64Templates.js';
+import { startRenderCleanupScheduler } from './utils/renderCleanup.js';
+import { sharedBrowserManager } from './utils/browserManager.js';
+import { defaultRenderQueue } from './utils/renderQueue.js';
 
 export { createApiApp };
 
@@ -24,6 +27,9 @@ export async function startServer(port: number = resolveServerPort()) {
       console.warn('  ⚠ Media optimization warnings:', migration.errors);
     }
   }
+
+  // Start hourly cleanup of rendered images older than 24 hours so VPS disk never fills up
+  const cleanupScheduler = startRenderCleanupScheduler(RENDERS_DIR);
 
   const app = createApiApp();
 
@@ -54,15 +60,37 @@ export async function startServer(port: number = resolveServerPort()) {
     res.status(500).json({ success: false, error: err.message || 'Internal server error' });
   });
 
-  return new Promise<ReturnType<typeof app.listen>>((resolve) => {
-    const server = app.listen(port, '0.0.0.0', () => {
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(port, '0.0.0.0', () => {
+      const queueStats = defaultRenderQueue.getStats();
       console.log(`\n  Canvas Dashboard`);
-      console.log(`  ➜ App & API: http://localhost:${port}`);
-      console.log(`  ➜ Uploads:   ${UPLOADS_DIR}`);
-      console.log(`  ➜ Health:    http://localhost:${port}/api/health\n`);
-      resolve(server);
+      console.log(`  ➜ App & API:   http://localhost:${port}`);
+      console.log(`  ➜ Uploads:     ${UPLOADS_DIR}`);
+      console.log(`  ➜ Renders:     ${RENDERS_DIR} (auto-cleanup >24h hourly)`);
+      console.log(`  ➜ Concurrency: ${queueStats.concurrency} parallel render(s)`);
+      console.log(`  ➜ Health:      http://localhost:${port}/api/health\n`);
+      resolve(s);
     });
   });
+
+  // Graceful shutdown: close shared Chromium instance, cleanup timer, and HTTP server
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`\n  Received ${signal}, shutting down cleanly...`);
+    cleanupScheduler.stop();
+    await sharedBrowserManager.close().catch(() => {});
+    server.close(() => {
+      db.close();
+      process.exit(0);
+    });
+  };
+
+  process.once('SIGINT', () => void shutdown('SIGINT'));
+  process.once('SIGTERM', () => void shutdown('SIGTERM'));
+
+  return server;
 }
 
 startServer().catch((err) => {
@@ -71,5 +99,3 @@ startServer().catch((err) => {
 });
 
 export default createApiApp;
-
-

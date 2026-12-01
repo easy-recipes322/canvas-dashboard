@@ -15,6 +15,7 @@ import defaultDb from './db/connection.js';
 import { UPLOADS_DIR, RENDERS_DIR } from './utils/paths.js';
 import type { BrowserManager } from './utils/browserManager.js';
 import type { RenderQueue } from './utils/renderQueue.js';
+import type { WebhookSender } from './utils/webhook.js';
 
 export interface CreateApiAppOptions {
   db?: Database.Database;
@@ -24,6 +25,7 @@ export interface CreateApiAppOptions {
   renderQueue?: RenderQueue;
   renderExecutor?: RenderExecutor;
   renderRateLimit?: RateLimiterOptions;
+  webhookSender?: WebhookSender;
 }
 
 export function createApiApp(options: CreateApiAppOptions = {}) {
@@ -121,6 +123,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   const requireAuth = createRequireAuth(db);
   const renderRateLimiter = createPerUserRateLimiter(options.renderRateLimit);
 
+  // Apply the render submission rate limit only to POST requests so status polling (GET) is never throttled
+  const renderSubmissionRateLimit: express.RequestHandler = (req, res, next) => {
+    if (req.method === 'POST') {
+      renderRateLimiter(req, res, next);
+      return;
+    }
+    next();
+  };
+
   app.use('/api/auth', createAuthRouter(db));
 
   /* ── Health check (public) ── */
@@ -136,13 +147,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   app.use(
     '/api/render',
     requireAuth,
-    renderRateLimiter,
+    renderSubmissionRateLimit,
     createRenderRouter({
       db,
       rendersDir,
       browserManager: options.browserManager,
       queue: options.renderQueue,
       renderExecutor: options.renderExecutor,
+      webhookSender: options.webhookSender,
     })
   );
   app.use('/api/render-job', createRenderJobRouter(db));

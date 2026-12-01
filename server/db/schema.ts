@@ -71,6 +71,31 @@ export function initSchema(db: Database.Database): void {
       duration_ms   INTEGER,
       created_at    TEXT DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS render_batches (
+      id              TEXT PRIMARY KEY,
+      user_id         TEXT NOT NULL,
+      template_id     TEXT NOT NULL,
+      status          TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','processing','completed','partial','failed')),
+      total_items     INTEGER NOT NULL,
+      completed_items INTEGER NOT NULL DEFAULT 0,
+      failed_items    INTEGER NOT NULL DEFAULT 0,
+      webhook_url     TEXT,
+      created_at      TEXT DEFAULT (datetime('now')),
+      completed_at    TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS render_batch_items (
+      id               TEXT PRIMARY KEY,
+      batch_id         TEXT NOT NULL,
+      item_index       INTEGER NOT NULL,
+      variables_json   TEXT NOT NULL DEFAULT '{}',
+      status           TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','processing','completed','failed')),
+      image_url        TEXT,
+      result_urls_json TEXT,
+      error_message    TEXT,
+      created_at       TEXT DEFAULT (datetime('now'))
+    );
   `);
 
   // Safe additive migrations for existing databases (never drops or clears data)
@@ -89,12 +114,17 @@ export function initSchema(db: Database.Database): void {
   if (!hasColumn(db, 'render_jobs', 'user_id')) {
     db.exec('ALTER TABLE render_jobs ADD COLUMN user_id TEXT');
   }
+  if (!hasColumn(db, 'render_batch_items', 'result_urls_json')) {
+    db.exec('ALTER TABLE render_batch_items ADD COLUMN result_urls_json TEXT');
+  }
 
-  // Indexes for fast per-user workspace queries
+  // Indexes for fast per-user workspace and batch queries
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_templates_user_id ON templates(user_id);
     CREATE INDEX IF NOT EXISTS idx_assets_user_id ON assets(user_id);
     CREATE INDEX IF NOT EXISTS idx_folders_user_id ON folders(user_id);
     CREATE INDEX IF NOT EXISTS idx_render_jobs_user_id ON render_jobs(user_id);
+    CREATE INDEX IF NOT EXISTS idx_render_batches_user_id ON render_batches(user_id);
+    CREATE INDEX IF NOT EXISTS idx_render_batch_items_batch_id ON render_batch_items(batch_id, item_index);
   `);
 }

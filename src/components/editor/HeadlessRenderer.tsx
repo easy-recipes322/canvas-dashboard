@@ -69,6 +69,7 @@ export function HeadlessRenderer() {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const sizeIndex = parseInt(searchParams.get('sizeIndex') || '0', 10);
+  const renderToken = searchParams.get('renderToken');
 
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
@@ -78,14 +79,18 @@ export function HeadlessRenderer() {
   useEffect(() => {
     window.__RENDER_READY = false;
 
-    fetch(`/api/render-job/${id}`)
+    const jobUrl = renderToken
+      ? `/api/render-job/${id}?renderToken=${encodeURIComponent(renderToken)}`
+      : `/api/render-job/${id}`;
+
+    fetch(jobUrl, { credentials: 'include' })
       .then(res => res.json())
       .then(json => {
         if (!json.success) throw new Error(json.error);
         setData(json);
       })
       .catch(err => setError(err.message));
-  }, [id]);
+  }, [id, renderToken]);
 
   // 2. Wait for all assets (fonts, images) to load before snapping
   useEffect(() => {

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Plus, Key, Trash2, Copy, X } from 'lucide-react';
 import { Sidebar } from '../layout/Sidebar';
 import { LibraryModal } from '../editor/LibraryModal';
+import { ApiKeyModal } from '../settings/ApiKeyModal';
 import { useTemplateStore } from '@/store/useTemplateStore';
 import { useEditorStore } from '@/store/useEditorStore';
 import { resolveAssetUrl } from '@/utils/assetUrl';
@@ -12,6 +13,7 @@ export function DashboardPage() {
   const navigate = useNavigate();
   const { templates, loading, fetchTemplates, createTemplate, deleteTemplate } = useTemplateStore();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [isApiKeyOpen, setIsApiKeyOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -33,7 +35,10 @@ export function DashboardPage() {
 
   return (
     <div className="app-layout">
-      <Sidebar onOpenLibrary={() => useEditorStore.getState().openLibrary('browse')} />
+      <Sidebar
+        onOpenLibrary={() => useEditorStore.getState().openLibrary('browse')}
+        onOpenApiKey={() => setIsApiKeyOpen(true)}
+      />
       <div className="main-content">
         {/* Header */}
         <div className="toolbar">
@@ -43,7 +48,7 @@ export function DashboardPage() {
               <Plus size={16} />
               <span>New Template</span>
             </button>
-            <button className="btn btn-outline">
+            <button className="btn btn-outline" onClick={() => setIsApiKeyOpen(true)}>
               <Key size={14} />
               <span>API Key</span>
             </button>
@@ -133,6 +138,8 @@ export function DashboardPage() {
           </div>
         </div>
       )}
+
+      <ApiKeyModal isOpen={isApiKeyOpen} onClose={() => setIsApiKeyOpen(false)} />
       <LibraryModal />
     </div>
   );

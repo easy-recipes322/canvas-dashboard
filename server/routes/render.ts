@@ -3,126 +3,155 @@ import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import puppeteer from 'puppeteer';
 import fs from 'fs';
-import db from '../db/connection.js';
+import type Database from 'better-sqlite3';
+import defaultDb from '../db/connection.js';
 import { RENDERS_DIR, resolveServerPort } from '../utils/paths.js';
+import { sanitizeUserFolderId, signRenderJobToken } from '../utils/auth.js';
 
-const router = Router();
+export function createRenderRouter(
+  db: Database.Database = defaultDb,
+  rendersDir: string = RENDERS_DIR
+) {
+  const router = Router();
+  const baseRendersDir = path.resolve(rendersDir);
 
-/*
-  POST /api/render — Switchboard-compatible Server-Side Image Generation
-  
-  Uses Puppeteer to capture a pixel-perfect headless rendering of the exact
-  template layout with elements replaced.
-*/
-router.post('/', async (req: Request, res: Response) => {
-  const startTime = Date.now();
-  const { template: apiName, sizes, elements: globalOverrides } = req.body;
+  /*
+    POST /api/render — Switchboard-compatible Server-Side Image Generation
+    Authenticated via user's personal API key (X-API-Key / Authorization: Bearer ck_...)
+    or logged-in session. Strictly verifies the user owns the requested template.
+  */
+  router.post('/', async (req: Request, res: Response) => {
+    const startTime = Date.now();
+    const userId = req.user!.id;
+    const templateLookup =
+      typeof req.body?.templateId === 'string' && req.body.templateId.trim()
+        ? req.body.templateId.trim()
+        : typeof req.body?.template === 'string' && req.body.template.trim()
+          ? req.body.template.trim()
+          : '';
+    const { sizes } = req.body;
 
-  if (!apiName) {
-    res.status(400).json({ success: false, error: 'template is required' });
-    return;
-  }
-
-  if (!sizes || !Array.isArray(sizes) || sizes.length === 0) {
-    res.status(400).json({ success: false, error: 'sizes array is required' });
-    return;
-  }
-
-  // Look up the template
-  const row = db.prepare('SELECT * FROM templates WHERE api_name = ?').get(apiName) as any;
-  if (!row) {
-    res.status(404).json({ success: false, error: `Template '${apiName}' not found` });
-    return;
-  }
-
-  // 1. Create render job record
-  const jobId = uuidv4();
-  db.prepare(`
-    INSERT INTO render_jobs (id, template_id, request_body, status)
-    VALUES (?, ?, ?, 'processing')
-  `).run(jobId, row.id, JSON.stringify(req.body));
-
-  // Determine Frontend URL dynamically from active listening port or FRONTEND_URL env
-  const localPort = req.socket?.localPort || resolveServerPort();
-  const FRONTEND_URL = process.env.FRONTEND_URL || `http://127.0.0.1:${localPort}`;
-
-  let browser;
-  try {
-    // 2. Launch Puppeteer Headless Browser
-    browser = await puppeteer.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox'] // Required for Ubuntu/Hetzner server deployment
-    });
-
-    const sizeResults = [];
-
-    // 3. Process each size linearly
-    for (let i = 0; i < sizes.length; i++) {
-      const { width, height } = sizes[i];
-      const page = await browser.newPage();
-      
-      // Ensure the browser viewport is exactly large enough to see the whole requested artwork
-      await page.setViewport({ width, height: height + 100, deviceScaleFactor: 1 });
-
-      // Navigate to internal headless react route
-      const headlessUrl = `${FRONTEND_URL}/#/renderer/${jobId}?sizeIndex=${i}`;
-      await page.goto(headlessUrl, { waitUntil: 'networkidle0' });
-
-      // Wait for React to signal that all web fonts and remote images are magically painted!
-      await page.waitForFunction('window.__RENDER_READY === true', { timeout: 15000 });
-
-      // Select the exact DOM element and trigger the screenshot
-      const element = await page.$('#headless-artboard');
-      if (!element) throw new Error('Headless artboard failed to render in the DOM');
-
-      const filename = `${jobId}_${width}x${height}.png`;
-      const outputPath = path.join(RENDERS_DIR, filename);
-
-      if (!fs.existsSync(RENDERS_DIR)) {
-        fs.mkdirSync(RENDERS_DIR, { recursive: true });
-      }
-
-      await element.screenshot({ path: outputPath, type: 'png' });
-      await page.close();
-
-      sizeResults.push({
-        size: { width, height },
-        success: true,
-        url: `/renders/${filename}`, // Returns relative path to the image
-        warnings: [],
-      });
+    if (!templateLookup) {
+      res.status(400).json({ success: false, error: 'template or templateId is required' });
+      return;
     }
 
-    await browser.close();
+    if (!sizes || !Array.isArray(sizes) || sizes.length === 0) {
+      res.status(400).json({ success: false, error: 'sizes array is required' });
+      return;
+    }
 
-    const duration = Date.now() - startTime;
+    // Look up by id or api_name, then strictly enforce ownership
+    const row = db
+      .prepare('SELECT * FROM templates WHERE id = ? OR api_name = ?')
+      .get(templateLookup, templateLookup) as any;
 
-    // 4. Update Database
+    if (!row) {
+      res.status(404).json({ success: false, error: `Template '${templateLookup}' not found` });
+      return;
+    }
+    if (row.user_id !== userId) {
+      res.status(403).json({ success: false, error: 'Forbidden: you do not own this template' });
+      return;
+    }
+
+    // 1. Create render job record owned by current user
+    const jobId = uuidv4();
     db.prepare(`
-      UPDATE render_jobs SET status = 'completed', result_urls = ?, duration_ms = ?
-      WHERE id = ?
-    `).run(JSON.stringify(sizeResults.map(r => r.url)), duration, jobId);
+      INSERT INTO render_jobs (id, user_id, template_id, request_body, status)
+      VALUES (?, ?, ?, ?, 'processing')
+    `).run(jobId, userId, row.id, JSON.stringify(req.body));
 
-    // 5. Return success exactly like Switchboard does
-    res.json({
-      success: true,
-      duration,
-      renderJobId: jobId,
-      sizes: sizeResults,
-      warnings: [],
-    });
+    // Short-lived single-job token so Puppeteer can fetch ONLY this job
+    const renderToken = signRenderJobToken(jobId, userId);
 
-  } catch (err: any) {
-    if (browser) await browser.close().catch(() => {});
-    
-    // Log failure
-    db.prepare(`
-      UPDATE render_jobs SET status = 'failed', error = ?, duration_ms = ?
-      WHERE id = ?
-    `).run(err.message, Date.now() - startTime, jobId);
+    // Determine Frontend URL dynamically from active listening port or FRONTEND_URL env
+    const localPort = req.socket?.localPort || resolveServerPort();
+    const FRONTEND_URL = process.env.FRONTEND_URL || `http://127.0.0.1:${localPort}`;
 
-    res.status(500).json({ success: false, error: err.message, renderJobId: jobId });
-  }
-});
+    let browser;
+    try {
+      // 2. Launch Puppeteer Headless Browser
+      browser = await puppeteer.launch({
+        headless: true,
+        args: ['--no-sandbox', '--disable-setuid-sandbox'],
+      });
 
-export default router;
+      const safeUserId = sanitizeUserFolderId(userId);
+      const userRenderDir = path.resolve(baseRendersDir, safeUserId);
+      if (!userRenderDir.startsWith(baseRendersDir + path.sep)) {
+        throw new Error('Invalid render output directory');
+      }
+      if (!fs.existsSync(userRenderDir)) {
+        fs.mkdirSync(userRenderDir, { recursive: true });
+      }
+
+      const sizeResults = [];
+
+      // 3. Process each size linearly
+      for (let i = 0; i < sizes.length; i++) {
+        const width = Math.max(1, Math.min(8000, Number(sizes[i]?.width) || 1920));
+        const height = Math.max(1, Math.min(8000, Number(sizes[i]?.height) || 1080));
+        const page = await browser.newPage();
+
+        await page.setViewport({ width, height: height + 100, deviceScaleFactor: 1 });
+
+        const headlessUrl = `${FRONTEND_URL}/#/renderer/${jobId}?sizeIndex=${i}&renderToken=${encodeURIComponent(renderToken)}`;
+        await page.goto(headlessUrl, { waitUntil: 'networkidle0' });
+
+        await page.waitForFunction('window.__RENDER_READY === true', { timeout: 15000 });
+
+        const element = await page.$('#headless-artboard');
+        if (!element) throw new Error('Headless artboard failed to render in the DOM');
+
+        const filename = `${jobId}_${width}x${height}.png`;
+        const outputPath = path.resolve(userRenderDir, filename);
+        if (!outputPath.startsWith(userRenderDir + path.sep)) {
+          throw new Error('Invalid render output path');
+        }
+
+        await element.screenshot({ path: outputPath, type: 'png' });
+        await page.close();
+
+        sizeResults.push({
+          size: { width, height },
+          success: true,
+          url: `/renders/${safeUserId}/${filename}`,
+          warnings: [],
+        });
+      }
+
+      await browser.close();
+
+      const duration = Date.now() - startTime;
+
+      // 4. Update Database
+      db.prepare(`
+        UPDATE render_jobs SET status = 'completed', result_urls = ?, duration_ms = ?
+        WHERE id = ? AND user_id = ?
+      `).run(JSON.stringify(sizeResults.map((r) => r.url)), duration, jobId, userId);
+
+      // 5. Return Switchboard-compatible success response
+      res.json({
+        success: true,
+        duration,
+        renderJobId: jobId,
+        sizes: sizeResults,
+        warnings: [],
+      });
+    } catch (err: any) {
+      if (browser) await browser.close().catch(() => {});
+
+      db.prepare(`
+        UPDATE render_jobs SET status = 'failed', error = ?, duration_ms = ?
+        WHERE id = ? AND user_id = ?
+      `).run(err.message, Date.now() - startTime, jobId, userId);
+
+      res.status(500).json({ success: false, error: err.message, renderJobId: jobId });
+    }
+  });
+
+  return router;
+}
+
+export default createRenderRouter();

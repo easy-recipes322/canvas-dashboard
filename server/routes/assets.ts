@@ -3,103 +3,160 @@ import { v4 as uuidv4 } from 'uuid';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
-import db from '../db/connection.js';
+import type Database from 'better-sqlite3';
+import defaultDb from '../db/connection.js';
 import { UPLOADS_DIR, normalizeAssetUrl } from '../utils/paths.js';
+import { sanitizeUserFolderId } from '../utils/auth.js';
 
-// Ensure upload directory exists without altering existing files
-if (!fs.existsSync(UPLOADS_DIR)) {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-}
-
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    const name = `${uuidv4()}${ext}`;
-    cb(null, name);
-  },
-});
-
-const upload = multer({
-  storage,
-  limits: { fileSize: 20 * 1024 * 1024 }, // 20MB
-});
-
-const router = Router();
-
-/* GET /api/assets — List all */
-router.get('/', (req: Request, res: Response) => {
-  let query = 'SELECT * FROM assets ORDER BY created_at DESC';
-  const params: any[] = [];
-
-  if (req.query.type) {
-    query = 'SELECT * FROM assets WHERE type = ? ORDER BY created_at DESC';
-    params.push(req.query.type);
+export function createAssetsRouter(
+  db: Database.Database = defaultDb,
+  uploadsDir: string = UPLOADS_DIR
+) {
+  const baseUploadsDir = path.resolve(uploadsDir);
+  if (!fs.existsSync(baseUploadsDir)) {
+    fs.mkdirSync(baseUploadsDir, { recursive: true });
   }
 
-  const rows = db.prepare(query).all(...params) as any[];
-  const assets = rows.map(row => ({
-    id: row.id,
-    type: row.type,
-    name: row.name,
-    url: normalizeAssetUrl(row.url, row.filename),
-    filename: row.filename,
-    mimeType: row.mime_type,
-    sizeBytes: row.size_bytes,
-    createdAt: row.created_at,
-  }));
-
-  res.json({ success: true, data: assets });
-});
-
-/* POST /api/assets/upload — Upload file */
-router.post('/upload', upload.single('file'), (req: Request, res: Response) => {
-  const file = req.file;
-  if (!file) {
-    res.status(400).json({ success: false, error: 'No file uploaded' });
-    return;
-  }
-
-  const type = req.body.type || 'image';
-  const id = uuidv4();
-  const url = `/uploads/${file.filename}`;
-
-  db.prepare(`
-    INSERT INTO assets (id, type, name, filename, url, mime_type, size_bytes)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(id, type, file.originalname, file.filename, url, file.mimetype, file.size);
-
-  res.status(201).json({
-    success: true,
-    data: {
-      id,
-      type,
-      name: file.originalname,
-      url,
-      filename: file.filename,
-      mimeType: file.mimetype,
-      sizeBytes: file.size,
-      createdAt: new Date().toISOString(),
+  const storage = multer.diskStorage({
+    destination: (req, _file, cb) => {
+      try {
+        const safeUserId = sanitizeUserFolderId(req.user!.id);
+        const userDir = path.resolve(baseUploadsDir, safeUserId);
+        if (!userDir.startsWith(baseUploadsDir + path.sep)) {
+          cb(new Error('Invalid upload path'), baseUploadsDir);
+          return;
+        }
+        if (!fs.existsSync(userDir)) {
+          fs.mkdirSync(userDir, { recursive: true });
+        }
+        cb(null, userDir);
+      } catch (err) {
+        cb(err as Error, baseUploadsDir);
+      }
+    },
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase().replace(/[^a-z0-9.]/g, '');
+      const name = `${uuidv4()}${ext}`;
+      cb(null, name);
     },
   });
-});
 
-/* DELETE /api/assets/:id */
-router.delete('/:id', (req: Request, res: Response) => {
-  const row = db.prepare('SELECT filename FROM assets WHERE id = ?').get(req.params.id) as any;
-  if (!row) {
-    res.status(404).json({ success: false, error: 'Asset not found' });
-    return;
-  }
+  const upload = multer({
+    storage,
+    limits: { fileSize: 20 * 1024 * 1024 }, // 20MB
+  });
 
-  // Delete file from disk
-  const filePath = path.join(UPLOADS_DIR, row.filename);
-  if (fs.existsSync(filePath)) {
-    fs.unlinkSync(filePath);
-  }
+  const router = Router();
 
-  db.prepare('DELETE FROM assets WHERE id = ?').run(req.params.id);
-  res.json({ success: true });
-});
+  /* GET /api/assets — List only current user's assets */
+  router.get('/', (req: Request, res: Response) => {
+    const userId = req.user!.id;
+    const conditions = ['user_id = ?'];
+    const params: any[] = [userId];
 
-export default router;
+    if (req.query.type && (req.query.type === 'image' || req.query.type === 'font')) {
+      conditions.push('type = ?');
+      params.push(req.query.type);
+    }
+    if (req.query.folderId && typeof req.query.folderId === 'string') {
+      conditions.push('folder_id = ?');
+      params.push(req.query.folderId);
+    }
+
+    const query = `SELECT * FROM assets WHERE ${conditions.join(' AND ')} ORDER BY created_at DESC`;
+    const rows = db.prepare(query).all(...params) as any[];
+    const assets = rows.map((row) => ({
+      id: row.id,
+      type: row.type,
+      name: row.name,
+      url: normalizeAssetUrl(row.url, row.filename),
+      filename: row.filename,
+      folderId: row.folder_id || null,
+      mimeType: row.mime_type,
+      sizeBytes: row.size_bytes,
+      createdAt: row.created_at,
+    }));
+
+    res.json({ success: true, data: assets });
+  });
+
+  /* POST /api/assets/upload — Upload into server/uploads/<userId>/<uuid><ext> */
+  router.post('/upload', upload.single('file'), (req: Request, res: Response) => {
+    const userId = req.user!.id;
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({ success: false, error: 'No file uploaded' });
+      return;
+    }
+
+    const type = req.body.type === 'font' ? 'font' : 'image';
+    let folderId: string | null = null;
+    if (typeof req.body.folderId === 'string' && req.body.folderId.trim()) {
+      const folder = db
+        .prepare('SELECT id, user_id FROM folders WHERE id = ?')
+        .get(req.body.folderId.trim()) as { id: string; user_id: string | null } | undefined;
+      if (!folder || folder.user_id !== userId) {
+        // Remove uploaded file if folder check fails
+        if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+        res.status(403).json({ success: false, error: 'Forbidden folder reference' });
+        return;
+      }
+      folderId = folder.id;
+    }
+
+    const safeUserId = sanitizeUserFolderId(userId);
+    const relativeFilename = `${safeUserId}/${file.filename}`;
+    const url = `/uploads/${relativeFilename}`;
+    const id = uuidv4();
+
+    db.prepare(`
+      INSERT INTO assets (id, user_id, folder_id, type, name, filename, url, mime_type, size_bytes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, userId, folderId, type, file.originalname, relativeFilename, url, file.mimetype, file.size);
+
+    res.status(201).json({
+      success: true,
+      data: {
+        id,
+        type,
+        name: file.originalname,
+        url,
+        filename: relativeFilename,
+        folderId,
+        mimeType: file.mimetype,
+        sizeBytes: file.size,
+        createdAt: new Date().toISOString(),
+      },
+    });
+  });
+
+  /* DELETE /api/assets/:id — Delete only if owned by current user */
+  router.delete('/:id', (req: Request, res: Response) => {
+    const userId = req.user!.id;
+    const row = db
+      .prepare('SELECT id, user_id, filename FROM assets WHERE id = ?')
+      .get(req.params.id) as { id: string; user_id: string | null; filename: string } | undefined;
+
+    if (!row) {
+      res.status(404).json({ success: false, error: 'Asset not found' });
+      return;
+    }
+    if (row.user_id !== userId) {
+      res.status(403).json({ success: false, error: 'Forbidden' });
+      return;
+    }
+
+    // Safely confine file deletion inside baseUploadsDir
+    const resolvedFilePath = path.resolve(baseUploadsDir, row.filename);
+    if (resolvedFilePath.startsWith(baseUploadsDir + path.sep) && fs.existsSync(resolvedFilePath)) {
+      fs.unlinkSync(resolvedFilePath);
+    }
+
+    db.prepare('DELETE FROM assets WHERE id = ? AND user_id = ?').run(req.params.id, userId);
+    res.json({ success: true });
+  });
+
+  return router;
+}
+
+export default createAssetsRouter();

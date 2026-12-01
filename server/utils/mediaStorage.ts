@@ -46,7 +46,8 @@ export function isBase64DataUri(value: unknown): value is string {
 export function extractDataUriToUploadFile(
   dataUri: string,
   uploadsDir: string = UPLOADS_DIR,
-  prefix: string = 'media'
+  prefix: string = 'media',
+  userSubdir?: string
 ): ExtractedUpload | null {
   if (typeof dataUri !== 'string') return null;
   const trimmed = dataUri.trim();
@@ -61,13 +62,23 @@ export function extractDataUriToUploadFile(
   const buffer = Buffer.from(base64Payload, 'base64');
   if (buffer.length === 0) return null;
 
-  if (!fs.existsSync(uploadsDir)) {
-    fs.mkdirSync(uploadsDir, { recursive: true });
+  const safeSubdir = userSubdir ? userSubdir.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+  const baseDir = path.resolve(uploadsDir);
+  const targetDir = safeSubdir ? path.resolve(baseDir, safeSubdir) : baseDir;
+  if (safeSubdir && !targetDir.startsWith(baseDir + path.sep)) {
+    throw new Error('Invalid upload directory');
+  }
+
+  if (!fs.existsSync(targetDir)) {
+    fs.mkdirSync(targetDir, { recursive: true });
   }
 
   const hash = crypto.createHash('sha256').update(buffer).digest('hex').slice(0, 20);
   const filename = `${prefix}-${hash}${ext}`;
-  const finalPath = path.join(uploadsDir, filename);
+  const finalPath = path.resolve(targetDir, filename);
+  if (!finalPath.startsWith(targetDir + path.sep)) {
+    throw new Error('Invalid upload file path');
+  }
 
   // Only write if not already present with matching byte length
   let alreadyValid = false;
@@ -84,7 +95,7 @@ export function extractDataUriToUploadFile(
 
   if (!alreadyValid) {
     const tmpPath = path.join(
-      uploadsDir,
+      targetDir,
       `.${filename}.${process.pid}.${Date.now()}.tmp`
     );
     try {
@@ -108,9 +119,10 @@ export function extractDataUriToUploadFile(
     throw new Error(`Failed to verify upload file on disk: ${finalPath}`);
   }
 
+  const relativeFilename = safeSubdir ? `${safeSubdir}/${filename}` : filename;
   return {
-    url: `/uploads/${filename}`,
-    filename,
+    url: `/uploads/${relativeFilename}`,
+    filename: relativeFilename,
     filePath: finalPath,
     mimeType,
     sizeBytes: buffer.length,
@@ -126,8 +138,8 @@ export interface ExternalizeResult<T> {
 
 /**
  * Extracts any embedded `data:image/...` or `data:font/...` base64 strings from
- * a template's `thumbnailUrl` and `elements` into `uploadsDir`, replacing them
- * with relative `/uploads/...` URLs.
+ * a template's `thumbnailUrl` and `elements` into `uploadsDir` (optionally scoped
+ * inside a user-specific subfolder), replacing them with relative `/uploads/...` URLs.
  */
 export function externalizeTemplateMedia<T extends Record<string, any>>(
   input: {
@@ -135,7 +147,8 @@ export function externalizeTemplateMedia<T extends Record<string, any>>(
     thumbnailUrl?: string | null;
     existingThumbnailUrl?: string | null;
   },
-  uploadsDir: string = UPLOADS_DIR
+  uploadsDir: string = UPLOADS_DIR,
+  userSubdir?: string
 ): ExternalizeResult<T> {
   const extractedFiles: ExtractedUpload[] = [];
   let changed = false;
@@ -143,7 +156,7 @@ export function externalizeTemplateMedia<T extends Record<string, any>>(
   let nextThumbnailUrl = input.thumbnailUrl;
   if (typeof nextThumbnailUrl === 'string' && nextThumbnailUrl.trim()) {
     if (isBase64DataUri(nextThumbnailUrl)) {
-      const extracted = extractDataUriToUploadFile(nextThumbnailUrl, uploadsDir, 'thumb');
+      const extracted = extractDataUriToUploadFile(nextThumbnailUrl, uploadsDir, 'thumb', userSubdir);
       if (extracted) {
         nextThumbnailUrl = extracted.url;
         extractedFiles.push(extracted);
@@ -168,7 +181,7 @@ export function externalizeTemplateMedia<T extends Record<string, any>>(
 
       if (typeof copy.src === 'string' && copy.src.trim()) {
         if (isBase64DataUri(copy.src)) {
-          const extracted = extractDataUriToUploadFile(copy.src, uploadsDir, 'img');
+          const extracted = extractDataUriToUploadFile(copy.src, uploadsDir, 'img', userSubdir);
           if (extracted) {
             copy.src = extracted.url;
             extractedFiles.push(extracted);
@@ -189,7 +202,7 @@ export function externalizeTemplateMedia<T extends Record<string, any>>(
 
       if (typeof copy.fontUrl === 'string' && copy.fontUrl.trim()) {
         if (isBase64DataUri(copy.fontUrl)) {
-          const extracted = extractDataUriToUploadFile(copy.fontUrl, uploadsDir, 'font');
+          const extracted = extractDataUriToUploadFile(copy.fontUrl, uploadsDir, 'font', userSubdir);
           if (extracted) {
             copy.fontUrl = extracted.url;
             extractedFiles.push(extracted);

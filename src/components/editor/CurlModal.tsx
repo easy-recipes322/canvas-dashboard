@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { X, Copy, Check, Zap } from 'lucide-react';
 import { useEditorStore } from '@/store/useEditorStore';
+import { useAuthStore } from '@/store/useAuthStore';
 
 /*
   CurlModal — Generates a curl command for the Switchboard-compatible render API.
-  Shows the full request body with element overrides.
+  Automatically includes the logged-in user's personal API key.
 */
 
 interface CurlModalProps {
@@ -14,11 +15,13 @@ interface CurlModalProps {
 
 export function CurlModal({ isOpen, onClose }: CurlModalProps) {
   const { currentTemplate } = useEditorStore();
+  const { user } = useAuthStore();
   const [copied, setCopied] = useState(false);
 
   if (!isOpen || !currentTemplate) return null;
 
   const { settings, elements } = currentTemplate;
+  const apiKey = user?.apiKey || 'YOUR_API_KEY';
 
   // Build element overrides from current template elements
   const elementOverrides: Record<string, any> = {};
@@ -54,7 +57,7 @@ export function CurlModal({ isOpen, onClose }: CurlModalProps) {
   const curlCommand = `curl -X POST \\
   ${renderUrl} \\
   -H 'Content-Type: application/json' \\
-  -H 'X-API-Key: YOUR_API_KEY' \\
+  -H 'X-API-Key: ${apiKey}' \\
   -d '${JSON.stringify(requestBody, null, 2)}'`;
 
   const handleCopy = async () => {
@@ -63,7 +66,6 @@ export function CurlModal({ isOpen, onClose }: CurlModalProps) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // fallback
       const textarea = document.createElement('textarea');
       textarea.value = curlCommand;
       document.body.appendChild(textarea);
@@ -89,7 +91,11 @@ export function CurlModal({ isOpen, onClose }: CurlModalProps) {
         <div className="modal-body">
           <p className="text-sm text-secondary" style={{ marginBottom: 'var(--space-4)' }}>
             Use this curl command to generate an image from your template via the API.
-            Replace <code style={{ color: 'var(--color-primary)', background: 'var(--color-bg-elevated)', padding: '2px 6px', borderRadius: 4 }}>YOUR_API_KEY</code> with your actual API key.
+            Your personal API key is pre-filled below (you may also pass{' '}
+            <code style={{ color: 'var(--color-primary-text)', background: 'var(--color-bg-elevated)', padding: '2px 6px', borderRadius: 4 }}>
+              Authorization: Bearer &lt;API_KEY&gt;
+            </code>
+            ).
           </p>
 
           <div style={{ position: 'relative' }}>

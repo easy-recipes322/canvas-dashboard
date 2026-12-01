@@ -7,7 +7,14 @@ export interface Asset {
   name: string;
   url: string;
   filename?: string;
+  folderId?: string | null;
   mimeType?: string;
   sizeBytes?: number;
+  createdAt?: string;
+}
+
+export interface Folder {
+  id: string;
+  name: string;
   createdAt?: string;
 }

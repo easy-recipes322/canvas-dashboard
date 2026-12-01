@@ -27,6 +27,7 @@ interface TemplateStore {
   createTemplate: (name: string) => Promise<Template>;
   deleteTemplate: (id: string) => Promise<void>;
   updateTemplateInList: (template: Template | TemplateSummary) => void;
+  reset: () => void;
 }
 
 export const useTemplateStore = create<TemplateStore>((set) => ({
@@ -74,4 +75,6 @@ export const useTemplateStore = create<TemplateStore>((set) => ({
       templates: state.templates.map(t => t.id === summary.id ? summary : t),
     }));
   },
+
+  reset: () => set({ templates: [], loading: false, error: null }),
 }));

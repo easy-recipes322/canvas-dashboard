@@ -1,5 +1,5 @@
-import { useState, useEffect, ChangeEvent } from 'react';
-import { Upload, X, Check, Image as ImageIcon, Type as TypeIcon, Home, Plus, Search } from 'lucide-react';
+import { useState, useEffect, ChangeEvent, FormEvent } from 'react';
+import { Upload, X, Check, Image as ImageIcon, Type as TypeIcon, Home, Plus, Search, Folder as FolderIcon, Trash2 } from 'lucide-react';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useAssetStore } from '@/store/useAssetStore';
 import { createImageElement } from '@/types';
@@ -8,10 +8,7 @@ import { resolveAssetUrl } from '@/utils/assetUrl';
 import { ensureFontLoaded } from '@/utils/fonts';
 
 /*
-  LibraryModal — Switchboard-style asset browser.
-  
-  Layout: Full-screen modal with left sidebar (folders) + main grid.
-  Top-right: URL, Upload, OK, Cancel buttons.
+  LibraryModal — Switchboard-style asset browser with user-isolated folders.
   
   Modes:
   - 'image': Opened from toolbar Image button → creates new element with selected image
@@ -21,8 +18,21 @@ import { ensureFontLoaded } from '@/utils/fonts';
 */
 export function LibraryModal() {
   const { isLibraryOpen, libraryMode, closeLibrary, selectedElementId, updateElement, currentTemplate, addElement } = useEditorStore();
-  const { assets, loading, fetchAssets, uploadAsset, addAssetLocal } = useAssetStore();
+  const {
+    assets,
+    folders,
+    loading,
+    fetchAssets,
+    fetchFolders,
+    createFolder,
+    deleteFolder,
+    uploadAsset,
+    addAssetLocal,
+  } = useAssetStore();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [showNewFolder, setShowNewFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
   const [urlInput, setUrlInput] = useState('');
   const [showUrlInput, setShowUrlInput] = useState(false);
   const [browseType, setBrowseType] = useState<AssetType>('image');
@@ -34,13 +44,14 @@ export function LibraryModal() {
   const isBrowseMode = libraryMode === 'browse';
   const filterType: AssetType = isFontMode ? 'font' : isBrowseMode ? browseType : 'image';
 
-  // Fetch all persisted images & fonts from server/canvas.db whenever modal opens
+  // Fetch user's persisted images, fonts, and folders whenever modal opens
   useEffect(() => {
     if (isLibraryOpen) {
       setUploadError(null);
       fetchAssets();
+      fetchFolders();
     }
-  }, [isLibraryOpen, fetchAssets]);
+  }, [isLibraryOpen, fetchAssets, fetchFolders]);
 
   // Preload custom fonts when viewing fonts so cards render with their real typeface
   useEffect(() => {
@@ -63,12 +74,39 @@ export function LibraryModal() {
     setUploading(true);
     setUploadError(null);
     try {
-      const asset = await uploadAsset(file, type);
+      const asset = await uploadAsset(file, type, selectedFolderId);
       if (!isBrowseMode) setSelectedId(asset.id);
     } catch (err) {
       setUploadError((err as Error).message || 'Upload failed');
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleCreateFolder = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = newFolderName.trim();
+    if (!trimmed) return;
+    setUploadError(null);
+    try {
+      const folder = await createFolder(trimmed);
+      setNewFolderName('');
+      setShowNewFolder(false);
+      setSelectedFolderId(folder.id);
+    } catch (err) {
+      setUploadError((err as Error).message || 'Failed to create folder');
+    }
+  };
+
+  const handleDeleteFolder = async (folderId: string) => {
+    setUploadError(null);
+    try {
+      await deleteFolder(folderId);
+      if (selectedFolderId === folderId) {
+        setSelectedFolderId(null);
+      }
+    } catch (err) {
+      setUploadError((err as Error).message || 'Failed to delete folder');
     }
   };
 
@@ -89,7 +127,6 @@ export function LibraryModal() {
     const assetUrl = resolveAssetUrl(asset.url);
 
     if (libraryMode === 'image') {
-      // Create new image element with this image
       if (!currentTemplate) return;
       const count = currentTemplate.elements.filter(e => e.type === 'image').length + 1;
       const el = createImageElement(count, currentTemplate.settings.canvasWidth, currentTemplate.settings.canvasHeight);
@@ -97,7 +134,6 @@ export function LibraryModal() {
       el.src = assetUrl;
       addElement(el);
     } else if (libraryMode === 'image-swap' && selectedElementId) {
-      // Swap image on existing selected element
       updateElement(selectedElementId, {
         assetId: asset.id,
         src: assetUrl,
@@ -121,7 +157,11 @@ export function LibraryModal() {
     return 'Library';
   };
 
-  const filtered = assets.filter(a => a.type === filterType);
+  const filtered = assets.filter(a => {
+    if (a.type !== filterType) return false;
+    if (selectedFolderId) return a.folderId === selectedFolderId;
+    return true;
+  });
   const accept = filterType === 'image' ? 'image/*' : '.ttf,.otf,.woff,.woff2';
 
   return (
@@ -189,18 +229,90 @@ export function LibraryModal() {
           
           {/* Left Sidebar — Folders */}
           <div className="library-sidebar">
-            <button className="library-folder-btn active">
-              <Home size={16} />
+            <button
+              type="button"
+              className={`library-folder-item ${selectedFolderId === null ? 'active' : ''}`}
+              onClick={() => setSelectedFolderId(null)}
+            >
+              <Home size={15} />
+              <span>All Assets</span>
             </button>
-            <div style={{ padding: 'var(--space-3)', marginTop: 'var(--space-4)' }}>
-              <span style={{ color: 'var(--color-primary)', cursor: 'pointer', fontSize: 'var(--text-sm)', fontWeight: 'var(--font-semibold)' }}>Create</span>
-              <span className="text-sm text-tertiary"> folders to help organize your assets.</span>
+
+            <div className="library-folder-list">
+              {folders.map(folder => (
+                <div
+                  key={folder.id}
+                  className={`library-folder-item ${selectedFolderId === folder.id ? 'active' : ''}`}
+                  onClick={() => setSelectedFolderId(folder.id)}
+                >
+                  <FolderIcon size={15} style={{ flexShrink: 0 }} />
+                  <span className="truncate" style={{ flex: 1, textAlign: 'left' }}>{folder.name}</span>
+                  <button
+                    type="button"
+                    className="library-folder-delete"
+                    title="Delete folder"
+                    onClick={e => {
+                      e.stopPropagation();
+                      handleDeleteFolder(folder.id);
+                    }}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              ))}
+              {folders.length === 0 && !showNewFolder && (
+                <div style={{ padding: 'var(--space-2) var(--space-1)', marginTop: 'var(--space-2)' }}>
+                  <button
+                    type="button"
+                    style={{ color: 'var(--color-primary)', fontSize: 'var(--text-xs)', fontWeight: 'var(--font-semibold)' }}
+                    onClick={() => setShowNewFolder(true)}
+                  >
+                    Create
+                  </button>
+                  <span style={{ color: '#666', fontSize: 'var(--text-xs)' }}> folders to organize your assets.</span>
+                </div>
+              )}
             </div>
-            <div style={{ marginTop: 'auto', padding: 'var(--space-3)' }}>
-              <button className="btn btn-primary" style={{ width: '100%', borderRadius: 'var(--radius-lg)' }}>
-                <Plus size={14} />
-                New Folder
-              </button>
+
+            <div style={{ marginTop: 'auto', paddingTop: 'var(--space-3)' }}>
+              {showNewFolder ? (
+                <form onSubmit={handleCreateFolder} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+                  <input
+                    className="input"
+                    style={{ background: 'white', color: '#222', borderColor: '#CBD5E1', height: 32 }}
+                    autoFocus
+                    placeholder="Folder name"
+                    value={newFolderName}
+                    onChange={e => setNewFolderName(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', gap: 'var(--space-1)' }}>
+                    <button type="submit" className="btn btn-primary" style={{ flex: 1, height: 30, fontSize: 'var(--text-xs)' }}>
+                      Add
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      style={{ height: 30, padding: '0 8px', color: '#444', borderColor: '#CBD5E1' }}
+                      onClick={() => {
+                        setShowNewFolder(false);
+                        setNewFolderName('');
+                      }}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ width: '100%', borderRadius: 'var(--radius-lg)' }}
+                  onClick={() => setShowNewFolder(true)}
+                >
+                  <Plus size={14} />
+                  New Folder
+                </button>
+              )}
             </div>
           </div>
 

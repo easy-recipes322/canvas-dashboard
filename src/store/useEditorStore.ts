@@ -53,6 +53,7 @@ interface EditorState {
   flashSaveToast: () => void;
 
   markClean: () => void;
+  reset: () => void;
 }
 
 export const useEditorStore = create<EditorState>((set, get) => ({
@@ -204,4 +205,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   markClean: () => set({ isDirty: false }),
+
+  reset: () => set({
+    currentTemplate: null,
+    selectedElementId: null,
+    hoveredElementId: null,
+    zoom: 1,
+    pan: { x: 0, y: 0 },
+    isPanning: false,
+    isLibraryOpen: false,
+    showSaveToast: false,
+    isDirty: false,
+  }),
 }));

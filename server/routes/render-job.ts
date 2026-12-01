@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import db from '../db/connection.js';
+import { normalizeElementsAssetUrls } from '../utils/paths.js';
 
 const router = Router();
 
@@ -29,7 +30,7 @@ router.get('/:id', (req: Request, res: Response) => {
       success: true,
       jobData: JSON.parse(jobRow.request_body), // The original Switchboard-style API request payload
       templateSettings: JSON.parse(templateRow.settings),
-      templateElements: JSON.parse(templateRow.elements) // The base elements of the template
+      templateElements: normalizeElementsAssetUrls(JSON.parse(templateRow.elements)) // The base elements of the template
     });
 
   } catch (err: any) {

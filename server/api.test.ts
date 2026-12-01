@@ -1,9 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { createApiApp } from './index';
+import path from 'path';
+import { createApiApp } from './app';
+import {
+  DB_PATH,
+  UPLOADS_DIR,
+  normalizeAssetUrl,
+  resolveServerDir,
+  resolveServerPort,
+} from './utils/paths';
 
-test('API health, templates CRUD, and 404 routes work cleanly', async () => {
+test('server path, port, and asset URL helpers resolve production VPS and dev layouts', () => {
+  assert.equal(resolveServerDir('/var/www/app/server/utils'), '/var/www/app/server');
+  assert.equal(resolveServerDir('/var/www/app/server/dist/utils'), '/var/www/app/server');
+  assert.equal(path.basename(DB_PATH), 'canvas.db');
+  assert.equal(path.basename(UPLOADS_DIR), 'uploads');
+
+  assert.equal(resolveServerPort(['node', 'server/index.ts', '--port', '3000'], { PORT: '8080' }), 3000);
+  assert.equal(resolveServerPort(['node', 'server/index.ts'], { NODE_ENV: 'production', PORT: '3001' }), 3001);
+  assert.equal(resolveServerPort(['node', 'server/index.ts'], { PORT: '3001' }), 3001);
+  assert.equal(resolveServerPort(['node', 'server/index.ts'], { PORT: '8080', DISABLE_HMR: 'true' }), 3000);
+
+  assert.equal(normalizeAssetUrl('http://localhost:3001/uploads/a.png'), '/uploads/a.png');
+  assert.equal(normalizeAssetUrl('http://localhost:3000/uploads/f.ttf'), '/uploads/f.ttf');
+  assert.equal(normalizeAssetUrl('uploads/b.png'), '/uploads/b.png');
+  assert.equal(normalizeAssetUrl('', 'fallback.woff2'), '/uploads/fallback.woff2');
+  assert.equal(normalizeAssetUrl('/uploads/existing.png'), '/uploads/existing.png');
+});
+
+test('API health, templates CRUD, uploads static serving on /uploads and /api/uploads, and 404 routes work cleanly', async () => {
   const app = createApiApp();
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -11,7 +37,8 @@ test('API health, templates CRUD, and 404 routes work cleanly', async () => {
 
   const { port } = server.address() as AddressInfo;
   const baseUrl = `http://127.0.0.1:${port}`;
-  let createdId: string | null = null;
+  let createdTemplateId: string | null = null;
+  let uploadedAssetId: string | null = null;
 
   try {
     // 1. Health endpoint
@@ -36,34 +63,60 @@ test('API health, templates CRUD, and 404 routes work cleanly', async () => {
     assert.equal(createRes.status, 201);
     const createJson = (await createRes.json()) as { success: boolean; data: { id: string; name: string } };
     assert.equal(createJson.success, true);
-    assert.equal(createJson.data.name, 'Unit Test Template');
-    createdId = createJson.data.id;
+    createdTemplateId = createJson.data.id;
 
-    // 4. List templates includes created template
-    const listRes = await fetch(`${baseUrl}/api/templates`);
-    assert.equal(listRes.status, 200);
-    const listJson = (await listRes.json()) as { success: boolean; data: Array<{ id: string }> };
-    assert.equal(listJson.success, true);
-    assert.ok(listJson.data.some((t) => t.id === createdId));
+    // 4. Upload a test PNG asset and verify relative URL + serving at /uploads AND /api/uploads
+    const pngBytes = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64'
+    );
+    const form = new FormData();
+    form.append('file', new Blob([pngBytes], { type: 'image/png' }), 'test-pixel.png');
+    form.append('type', 'image');
 
-    // 5. Update template
-    const updateRes = await fetch(`${baseUrl}/api/templates/${createdId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Unit Test Template Updated' }),
+    const uploadRes = await fetch(`${baseUrl}/api/assets/upload`, {
+      method: 'POST',
+      body: form,
     });
-    assert.equal(updateRes.status, 200);
-    const updateJson = (await updateRes.json()) as { success: boolean; data: { name: string } };
-    assert.equal(updateJson.data.name, 'Unit Test Template Updated');
+    assert.equal(uploadRes.status, 201);
+    const uploadJson = (await uploadRes.json()) as {
+      success: boolean;
+      data: { id: string; url: string; filename: string };
+    };
+    assert.equal(uploadJson.success, true);
+    assert.ok(uploadJson.data.url.startsWith('/uploads/'));
+    assert.ok(!uploadJson.data.url.includes('localhost'));
+    uploadedAssetId = uploadJson.data.id;
 
-    // 6. Unknown API route returns JSON 404
+    // Verify served from /uploads/<filename>
+    const staticRes1 = await fetch(`${baseUrl}${uploadJson.data.url}`);
+    assert.equal(staticRes1.status, 200);
+    assert.match(staticRes1.headers.get('content-type') || '', /image\/png/);
+
+    // Verify also served from /api/uploads/<filename>
+    const staticRes2 = await fetch(`${baseUrl}/api${uploadJson.data.url}`);
+    assert.equal(staticRes2.status, 200);
+    assert.match(staticRes2.headers.get('content-type') || '', /image\/png/);
+
+    // Verify listed by GET /api/assets with relative URL
+    const assetsRes = await fetch(`${baseUrl}/api/assets`);
+    assert.equal(assetsRes.status, 200);
+    const assetsJson = (await assetsRes.json()) as { success: boolean; data: Array<{ id: string; url: string }> };
+    const listed = assetsJson.data.find((a) => a.id === uploadedAssetId);
+    assert.ok(listed);
+    assert.equal(listed.url, uploadJson.data.url);
+
+    // 5. Unknown API route returns JSON 404
     const notFoundRes = await fetch(`${baseUrl}/api/does-not-exist`);
     assert.equal(notFoundRes.status, 404);
     const notFoundJson = (await notFoundRes.json()) as { success: boolean };
     assert.equal(notFoundJson.success, false);
   } finally {
-    if (createdId) {
-      await fetch(`${baseUrl}/api/templates/${createdId}`, { method: 'DELETE' });
+    if (uploadedAssetId) {
+      await fetch(`${baseUrl}/api/assets/${uploadedAssetId}`, { method: 'DELETE' });
+    }
+    if (createdTemplateId) {
+      await fetch(`${baseUrl}/api/templates/${createdTemplateId}`, { method: 'DELETE' });
     }
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));

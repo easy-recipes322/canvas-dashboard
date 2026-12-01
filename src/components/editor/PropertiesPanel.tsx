@@ -1,5 +1,6 @@
 import { useEditorStore } from '@/store/useEditorStore';
 import { AlignLeft, AlignCenter, AlignRight, Pin } from 'lucide-react';
+import { resolveAssetUrl } from '@/utils/assetUrl';
 import type { TemplateSettings, HorizontalAlign, VerticalAlign, PinConfig, Pinning } from '@/types';
 
 /*
@@ -196,7 +197,7 @@ export function PropertiesPanel() {
                 <Section title="Image" subtitle="Manage the appearance of this element.">
                   <div style={{ background: '#C8CCD4', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', overflow: 'hidden', textAlign: 'center', marginBottom: 'var(--space-3)', minHeight: 100 }}>
                     {el.src ? (
-                      <img src={el.src} alt={el.name} style={{ width: '100%', maxHeight: 140, objectFit: 'contain' }} />
+                      <img src={resolveAssetUrl(el.src)} alt={el.name} style={{ width: '100%', maxHeight: 140, objectFit: 'contain' }} />
                     ) : (
                       <div style={{ height: 100, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         <svg width="48" height="48" viewBox="0 0 24 24" fill="none">

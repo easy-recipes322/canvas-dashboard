@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import db from '../db/connection.js';
+import { normalizeAssetUrl, normalizeElementsAssetUrls } from '../utils/paths.js';
 
 const router = Router();
 
@@ -14,9 +15,9 @@ router.get('/', (_req: Request, res: Response) => {
   const templates = rows.map(row => ({
     id: row.id,
     name: row.name,
-    thumbnailUrl: row.thumbnail_url,
+    thumbnailUrl: row.thumbnail_url ? normalizeAssetUrl(row.thumbnail_url) : row.thumbnail_url,
     settings: JSON.parse(row.settings),
-    elements: JSON.parse(row.elements),
+    elements: normalizeElementsAssetUrls(JSON.parse(row.elements)),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }));
@@ -37,9 +38,9 @@ router.get('/:id', (req: Request, res: Response) => {
     data: {
       id: row.id,
       name: row.name,
-      thumbnailUrl: row.thumbnail_url,
+      thumbnailUrl: row.thumbnail_url ? normalizeAssetUrl(row.thumbnail_url) : row.thumbnail_url,
       settings: JSON.parse(row.settings),
-      elements: JSON.parse(row.elements),
+      elements: normalizeElementsAssetUrls(JSON.parse(row.elements)),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     },
@@ -133,9 +134,9 @@ router.put('/:id', (req: Request, res: Response) => {
     data: {
       id: row.id,
       name: row.name,
-      thumbnailUrl: row.thumbnail_url,
+      thumbnailUrl: row.thumbnail_url ? normalizeAssetUrl(row.thumbnail_url) : row.thumbnail_url,
       settings: JSON.parse(row.settings),
-      elements: JSON.parse(row.elements),
+      elements: normalizeElementsAssetUrls(JSON.parse(row.elements)),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     },

@@ -2,6 +2,7 @@ import { useRef, useCallback, useLayoutEffect, useEffect, useState } from 'react
 import { Rnd } from 'react-rnd';
 import { useEditorStore } from '@/store/useEditorStore';
 import { TextRenderer } from './TextRenderer';
+import { resolveAssetUrl } from '@/utils/assetUrl';
 import type { CanvasElement } from '@/types';
 
 /*
@@ -33,7 +34,7 @@ function ImageContent({ el }: { el: CanvasElement }) {
       {/* Image */}
       {el.src ? (
         <img
-          src={el.src} alt={el.name}
+          src={resolveAssetUrl(el.src)} alt={el.name}
           style={{
             position: 'relative', zIndex: 1,
             width: '100%', height: '100%',

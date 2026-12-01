@@ -2,7 +2,10 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Plus, Key, Trash2, Copy, X } from 'lucide-react';
 import { Sidebar } from '../layout/Sidebar';
+import { LibraryModal } from '../editor/LibraryModal';
 import { useTemplateStore } from '@/store/useTemplateStore';
+import { useEditorStore } from '@/store/useEditorStore';
+import { resolveAssetUrl } from '@/utils/assetUrl';
 import type { Template } from '@/types';
 
 export function DashboardPage() {
@@ -30,7 +33,7 @@ export function DashboardPage() {
 
   return (
     <div className="app-layout">
-      <Sidebar />
+      <Sidebar onOpenLibrary={() => useEditorStore.getState().openLibrary('browse')} />
       <div className="main-content">
         {/* Header */}
         <div className="toolbar">
@@ -130,15 +133,17 @@ export function DashboardPage() {
           </div>
         </div>
       )}
+      <LibraryModal />
     </div>
   );
 }
 
 /* ── Template Card sub-component ── */
 function TemplateCard({ template, onClick, onDelete }: { template: Template; onClick: () => void; onDelete: () => void }) {
-  const thumbnailSrc = template.thumbnailUrl
+  const rawThumbnailSrc = template.thumbnailUrl
     || template.elements.find(e => e.type === 'image' && e.src)?.src
     || null;
+  const thumbnailSrc = rawThumbnailSrc ? resolveAssetUrl(rawThumbnailSrc) : null;
 
   return (
     <div className="template-card" onClick={onClick}>

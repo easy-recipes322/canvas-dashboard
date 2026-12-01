@@ -2,12 +2,11 @@ import { Router, Request, Response } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import puppeteer from 'puppeteer';
-import { fileURLToPath } from 'url';
 import fs from 'fs';
 import db from '../db/connection.js';
+import { RENDERS_DIR, resolveServerPort } from '../utils/paths.js';
 
 const router = Router();
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /*
   POST /api/render — Switchboard-compatible Server-Side Image Generation
@@ -43,8 +42,8 @@ router.post('/', async (req: Request, res: Response) => {
     VALUES (?, ?, ?, 'processing')
   `).run(jobId, row.id, JSON.stringify(req.body));
 
-  // Determine Frontend URL (same unified server running on APP_PORT / 3000)
-  const localPort = Number(process.env.APP_PORT) || 3000;
+  // Determine Frontend URL dynamically from active listening port or FRONTEND_URL env
+  const localPort = req.socket?.localPort || resolveServerPort();
   const FRONTEND_URL = process.env.FRONTEND_URL || `http://127.0.0.1:${localPort}`;
 
   let browser;
@@ -77,11 +76,10 @@ router.post('/', async (req: Request, res: Response) => {
       if (!element) throw new Error('Headless artboard failed to render in the DOM');
 
       const filename = `${jobId}_${width}x${height}.png`;
-      const renderDir = path.join(__dirname, '..', '..', 'renders');
-      const outputPath = path.join(renderDir, filename);
+      const outputPath = path.join(RENDERS_DIR, filename);
 
-      if (!fs.existsSync(renderDir)) {
-        fs.mkdirSync(renderDir, { recursive: true });
+      if (!fs.existsSync(RENDERS_DIR)) {
+        fs.mkdirSync(RENDERS_DIR, { recursive: true });
       }
 
       await element.screenshot({ path: outputPath, type: 'png' });

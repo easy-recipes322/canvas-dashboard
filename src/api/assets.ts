@@ -1,15 +1,32 @@
 import { api } from './client';
 import type { Asset, AssetType, ApiResponse } from '@/types';
+import { resolveAssetUrl } from '@/utils/assetUrl';
+
+function normalizeAsset(asset: Asset): Asset {
+  return {
+    ...asset,
+    url: resolveAssetUrl(asset.url),
+  };
+}
 
 export const assetApi = {
-  list: (type?: AssetType) =>
-    api.get<ApiResponse<Asset[]>>('/api/assets', type ? { type } : undefined),
+  list: async (type?: AssetType): Promise<ApiResponse<Asset[]>> => {
+    const res = await api.get<ApiResponse<Asset[]>>('/api/assets', type ? { type } : undefined);
+    return {
+      ...res,
+      data: res.data ? res.data.map(normalizeAsset) : [],
+    };
+  },
 
-  upload: (file: File, type: AssetType) => {
+  upload: async (file: File, type: AssetType): Promise<ApiResponse<Asset>> => {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('type', type);
-    return api.upload<ApiResponse<Asset>>('/api/assets/upload', formData);
+    const res = await api.upload<ApiResponse<Asset>>('/api/assets/upload', formData);
+    return {
+      ...res,
+      data: res.data ? normalizeAsset(res.data) : undefined,
+    };
   },
 
   delete: (id: string) =>

@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { CanvasElement } from '@/types';
 import { TextRenderer } from './TextRenderer';
+import { resolveAssetUrl } from '@/utils/assetUrl';
 
 // Define a global variable for Puppeteer to watch
 declare global {
@@ -13,21 +14,22 @@ declare global {
 // A simple replica of ImageContent without interactions or placeholders
 function HeadlessImageContent({ element }: { element: CanvasElement }) {
   const [loaded, setLoaded] = useState(false);
+  const resolvedSrc = resolveAssetUrl(element.src);
 
   useEffect(() => {
-    if (!element.src && !element.fillColor) {
+    if (!resolvedSrc && !element.fillColor) {
       setLoaded(true); // Nothing to load
       return;
     }
-    if (element.src) {
+    if (resolvedSrc) {
       const img = new Image();
-      img.src = element.src;
+      img.src = resolvedSrc;
       img.onload = () => setLoaded(true);
       img.onerror = () => setLoaded(true); // Don't hang forever on errors
     } else {
       setLoaded(true);
     }
-  }, [element.src, element.fillColor]);
+  }, [resolvedSrc, element.fillColor]);
 
   // Data attribute allows parent to know when image is ready
   return (
@@ -38,7 +40,7 @@ function HeadlessImageContent({ element }: { element: CanvasElement }) {
         width: '100%',
         height: '100%',
         backgroundColor: element.fillColor || undefined,
-        backgroundImage: element.src ? `url(${element.src})` : undefined,
+        backgroundImage: resolvedSrc ? `url("${encodeURI(resolvedSrc)}")` : undefined,
         backgroundSize: 'cover',
         backgroundPosition: 'center',
         backgroundRepeat: 'no-repeat',

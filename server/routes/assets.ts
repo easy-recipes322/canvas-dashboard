@@ -3,19 +3,16 @@ import { v4 as uuidv4 } from 'uuid';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
-import { fileURLToPath } from 'url';
 import db from '../db/connection.js';
+import { UPLOADS_DIR, normalizeAssetUrl } from '../utils/paths.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const UPLOAD_DIR = path.join(__dirname, '..', 'uploads');
-
-// Ensure upload directory exists
-if (!fs.existsSync(UPLOAD_DIR)) {
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+// Ensure upload directory exists without altering existing files
+if (!fs.existsSync(UPLOADS_DIR)) {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
 const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
+  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname);
     const name = `${uuidv4()}${ext}`;
@@ -45,7 +42,7 @@ router.get('/', (req: Request, res: Response) => {
     id: row.id,
     type: row.type,
     name: row.name,
-    url: row.url,
+    url: normalizeAssetUrl(row.url, row.filename),
     filename: row.filename,
     mimeType: row.mime_type,
     sizeBytes: row.size_bytes,
@@ -96,7 +93,7 @@ router.delete('/:id', (req: Request, res: Response) => {
   }
 
   // Delete file from disk
-  const filePath = path.join(UPLOAD_DIR, row.filename);
+  const filePath = path.join(UPLOADS_DIR, row.filename);
   if (fs.existsSync(filePath)) {
     fs.unlinkSync(filePath);
   }
